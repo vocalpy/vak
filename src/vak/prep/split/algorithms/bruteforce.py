@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import logging
+import math
 import random
 from typing import Union
 
@@ -69,10 +69,8 @@ def brute_force(
     using the returned indices will be
     *greater than* or equal to the durations specified.
 
-    Must specify a positive value for one of {train_dur, test_dur}.
-    The other value can be specified as '-1' which is interpreted as
-    "use the remainder of the dataset for this split,
-    after finding indices for the set with a specified duration".
+    One split can be set to -1 to use the remaining recordings
+    after meeting the target durations of the other splits.
 
     Parameters
     ----------
@@ -108,18 +106,18 @@ def brute_force(
     in each set and then adds files to reach the required
     durations.
     """
-    logger = logging.getLogger(__name__)
-    logger.setLevel("INFO")
-
+    labelset = set(labelset)
     validate_labels(labels, labelset)
 
-    sum_durs = sum(durs)
+    sum_durs = math.fsum(durs)
     train_dur, val_dur, test_dur = validate_split_durations(
         train_dur, val_dur, test_dur, sum_durs
     )
-    target_split_durs = dict(
-        zip(("train", "val", "test"), (train_dur, val_dur, test_dur))
-    )
+    target_split_durs = {
+        "train": float(train_dur),
+        "val": float(val_dur),
+        "test": float(test_dur),
+    }
 
     if not len(durs) == len(labels):
         raise ValueError(
@@ -129,181 +127,79 @@ def brute_force(
             f"Length of durations: {len(durs)}. Length of labels: {len(labels)}"
         )
 
-    iter = 1
-    all_labels_err = (
-        "Did not successfully divide data into training, "
-        "validation, and test sets of sufficient duration "
-        f"after {max_iter} iterations. "
-        "Try increasing the total size of the data set."
+    active = [
+        name for name, duration in target_split_durs.items() if duration != 0
+    ]
+    remainder = next(
+        (name for name in active if target_split_durs[name] == -1), None
     )
 
-    # ---- outer loop that repeats until we successfully split our reach max number of iters ---------------------------
-    while 1:
-        # list of indices we use to index into both `durs` and `labels`
-        durs_labels_inds = list(
-            range(len(labels))
-        )  # we checked len(labels) == len(durs) above
-
-        # when making `split_inds`, "initialize" the dict with all split names, by using target_split_durs
-        # so we don't get an error when indexing into dict in return statement below
-        split_inds = {
-            split_name: [] for split_name in target_split_durs.keys()
-        }
-        total_split_durs = {
-            split_name: 0 for split_name in target_split_durs.keys()
-        }
-        split_labelsets = {
-            split_name: set() for split_name in target_split_durs.keys()
-        }
-
-        # list of split 'choices' we use when randomly adding indices to splits
-        choice = []
-        for split_name in target_split_durs.keys():
-            if (
-                target_split_durs[split_name] > 0
-                or target_split_durs[split_name] == -1
-            ):
-                choice.append(split_name)
-
-        # ---- make sure each split has at least one instance of each label --------------------------------------------
-        for label_from_labelset in sorted(labelset):
-            label_inds = [
-                ind
-                for ind in durs_labels_inds
-                if label_from_labelset in labels[ind]
-            ]
-
-            random.shuffle(label_inds)
-            for split_name in target_split_durs.keys():
-                if (
-                    target_split_durs[split_name] > 0
-                    or target_split_durs[split_name] == -1
-                ) and label_from_labelset not in split_labelsets[split_name]:
-                    try:
-                        ind = label_inds.pop()
-                        split_inds[split_name].append(ind)
-                        total_split_durs[split_name] += durs[ind]
-                        split_labelsets[split_name] = split_labelsets[
-                            split_name
-                        ].union(set(labels[ind]))
-                        durs_labels_inds.remove(ind)
-                    except IndexError:
-                        if len(label_inds) == 0:
-                            logger.debug(
-                                "Ran out of elements while dividing dataset into subsets of specified durations."
-                                f"Iteration {iter}"
-                            )
-                            iter += 1
-                            break  # do next iteration
-                        else:
-                            # something else happened, re-raise error
-                            raise
-
-        for split_name in target_split_durs.keys():
-            if (
-                target_split_durs[split_name] > 0
-                and total_split_durs[split_name]
-                >= target_split_durs[split_name]
-            ):
-                choice.remove(split_name)
-
-        if len(choice) == 0:
-            finished = True
-        else:
-            finished = False
-
-        # ---- inner loop that actually does split ---------------------------------------------------------------------
-        random.shuffle(durs_labels_inds)
-        while finished is False:
-            # pop durations off list and append to randomly-chosen
-            # list, either train, val, or test set.
-            # Do this until the total duration for each data set is equal
-            # to or greater than the target duration for each set.
-            try:
-                ind = durs_labels_inds.pop()
-            except IndexError:
-                if len(durs_labels_inds) == 0:
-                    logger.debug(
-                        "Ran out of elements while dividing dataset into subsets of specified durations."
-                        f"Iteration {iter}"
-                    )
-                    iter += 1
-                    break  # do next iteration
-                else:
-                    # something else happened, re-raise error
-                    raise
-
-            which_set = random.randint(0, len(choice) - 1)
-            split_name = choice[which_set]
-            split_inds[split_name].append(ind)
-            total_split_durs[split_name] += durs[ind]
-            if (
-                target_split_durs[split_name] > 0
-                and total_split_durs[split_name]
-                >= target_split_durs[split_name]
-            ):
-                choice.remove(split_name)
-            elif target_split_durs[split_name] == -1:
-                # if this split is -1 and other split is already "finished"
-                if (split_name == "test" and "train" not in choice) or (
-                    split_name == "train" and "test" not in choice
-                ):
-                    # just add all remaining inds to this split
-                    split_inds[split_name].extend(durs_labels_inds)
-                    choice.remove(split_name)
-
-            if len(choice) < 1:  # list is empty, we popped off all the choices
-                for split_name in target_split_durs.keys():
-                    if target_split_durs[split_name] > 0:
-                        if (
-                            total_split_durs[split_name]
-                            < target_split_durs[split_name]
-                        ):
-                            raise ValueError(
-                                "Loop to find splits completed, "
-                                f"but total duration of '{split_name}' split, "
-                                f"{total_split_durs[split_name]} seconds, "
-                                f"is less than target duration specified: {target_split_durs[split_name]} seconds."
-                            )
-                else:
-                    finished = True
-                    break
-
-        if iter > max_iter:
+    candidates = {}
+    for label in sorted(labelset):
+        inds = [i for i, row in enumerate(labels) if label in row]
+        if len(inds) < len(active):
             raise ValueError(
-                "Could not find subsets of sufficient duration in "
-                f"less than {max_iter} iterations."
+                f"Label {label!r} occurs in {len(inds)} recordings, "
+                f"too few for {len(active)} disjoint splits."
             )
+        candidates[label] = inds
 
-        # make sure that each split contains all unique labels in labelset
-        if finished is True:
-            for split_name in target_split_durs.keys():
-                if (
-                    target_split_durs[split_name] > 0
-                    or target_split_durs[split_name] == -1
-                ):
-                    split_labels = [
-                        label
-                        for ind in split_inds[split_name]
-                        for label in labels[ind]
-                    ]
-                    split_labelset = set(split_labels)
-                    if split_labelset != set(labelset):
-                        iter += 1
-                        if iter > max_iter:
-                            raise ValueError(all_labels_err)
-                        else:
-                            logger.debug(
-                                f"Set of unique labels in '{split_name}' split did not equal specified labelset. "
-                                f"Getting new '{split_name}' split. Iteration: {iter}"
-                            )
-                            continue
+    for _ in range(max_iter):
+        used = set()
+        split_inds = {name: [] for name in target_split_durs}
+        split_labelsets = {name: set() for name in active}
 
-            # successfully split
-            break
+        # Reserve examples of every label, including for the remainder.
+        for label, inds in candidates.items():
+            label_inds = [i for i in inds if i not in used]
+            random.shuffle(label_inds)
+            for name in active:
+                if label in split_labelsets[name]:
+                    continue
+                if not label_inds:
+                    break
+                ind = label_inds.pop()
+                split_inds[name].append(ind)
+                split_labelsets[name].update(labels[ind])
+                used.add(ind)
 
-        elif finished is False:
+        if any(split_labelsets[name] != labelset for name in active):
             continue
+
+        totals = {
+            name: math.fsum(durs[i] for i in split_inds[name])
+            for name in active
+        }
+        pending = [
+            name for name in active if totals[name] < target_split_durs[name]
+        ]
+        available = [i for i in range(len(labels)) if i not in used]
+        random.shuffle(available)
+        while pending and available:
+            name = random.choice(pending)
+            ind = available.pop()
+            split_inds[name].append(ind)
+            # Adding a NumPy float32 directly can round the running total
+            # up by several recordings. Check the selected clips at the cutoff.
+            totals[name] += float(durs[ind])
+            target = target_split_durs[name]
+            if totals[name] >= target or math.isclose(totals[name], target):
+                totals[name] = math.fsum(durs[i] for i in split_inds[name])
+                if totals[name] >= target:
+                    pending.remove(name)
+
+        if pending:
+            continue
+
+        # Only assign unused recordings once all fixed durations have been met.
+        if remainder is not None:
+            split_inds[remainder].extend(available)
+        break
+    else:
+        raise ValueError(
+            "Could not find subsets containing all labels and of sufficient "
+            f"duration after {max_iter} iterations."
+        )
 
     split_inds = {
         split_name: (inds if inds else None)

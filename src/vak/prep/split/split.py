@@ -1,9 +1,11 @@
 """Functions for creating splits of datasets used with neural network models,
-such as the standard train-val-test splits used with supervised learning methods."""
+such as the standard train-val-test splits used with supervised learning methods.
+"""
 
 from __future__ import annotations
 
 import logging
+import math
 import pathlib
 
 import numpy as np
@@ -64,13 +66,13 @@ def train_test_dur_split_inds(
             f"length of durs, {len(durs)} does not equal length of labels, {len(labels)}"
         )
 
-    total_dur = sum(durs)
+    total_dur = math.fsum(durs)
     train_dur, val_dur, test_dur = validate_split_durations(
         train_dur, val_dur, test_dur, total_dur
     )
 
-    total_target_dur = sum(
-        [dur for dur in (train_dur, test_dur, val_dur) if dur is not None]
+    total_target_dur = math.fsum(
+        dur for dur in (train_dur, test_dur, val_dur) if dur > 0
     )
 
     if total_target_dur > total_dur:
