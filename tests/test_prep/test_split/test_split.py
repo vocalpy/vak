@@ -107,6 +107,26 @@ def test_train_test_dur_split_inds_fake_data(
         )
 
 
+def test_short_recordings_reach_the_requested_duration():
+    # Summing 10 ms clips in float32 can overestimate the total by 270 ms.
+    durs = np.full(61_000, 0.01, dtype=np.float32)
+    train, _, test = vak.prep.split.split.train_test_dur_split_inds(
+        durs, ["a"] * len(durs), {"a"}, train_dur=600, test_dur=5
+    )
+    assert math.fsum(durs[i] for i in train) >= 600
+    assert math.fsum(durs[i] for i in test) >= 5
+
+
+def test_exact_duration_does_not_require_an_extra_recording():
+    durs = np.full(10, 0.1)
+    train, val, test = vak.prep.split.split.train_test_dur_split_inds(
+        durs, ["a"] * len(durs), {"a"}, train_dur=1, test_dur=None
+    )
+    assert sorted(train) == list(range(len(durs)))
+    assert val is None
+    assert test is None
+
+
 def test_train_test_dur_split_inds_fake_data_impossible():
     durs = (3, 2, 1, 3, 2, 3, 2, 1, 3, 2)
     labelset = set(list("abcde"))

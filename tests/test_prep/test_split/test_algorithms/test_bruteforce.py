@@ -100,6 +100,26 @@ def is_expected_output(
     return True
 
 
+@pytest.mark.parametrize(
+    "train_dur, val_dur, test_dur",
+    [(-1, 2, 1), (1, -1, 2), (1, 2, -1)],
+)
+def test_remainder_includes_only_unused_recordings(train_dur, val_dur, test_dur):
+    """One recording per split covers the labels. Only one more is needed."""
+    targets = (train_dur, val_dur, test_dur)
+    splits = brute_force([1] * 4, ["a"] * 4, {"a"}, *targets, max_iter=1)
+    assert sorted(i for split in splits for i in split) == list(range(4))
+    for inds, target in zip(splits, targets):
+        assert len(inds) == (1 if target == -1 else target)
+
+
+def test_too_few_recordings_with_a_required_label():
+    with pytest.raises(ValueError):
+        brute_force(
+            [1] * 5, ["a"] * 4 + ["b"], {"a", "b"}, 1, 1, 1, max_iter=5
+        )
+
+
 def test_bruteforce_train_test_val_mock():
     train_dur = 2
     test_dur = 2
